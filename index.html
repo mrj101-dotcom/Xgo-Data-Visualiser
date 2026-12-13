@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<!-- © 2026 Joel Garland / Xgo — All rights reserved. Do not copy, redistribute or use commercially without permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Xgo Data Visualiser — Spreadsheets to Dashboards</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#0f172a;color:#e2e8f0}
+header{background:linear-gradient(135deg,#0ea5e9,#6366f1);padding:18px 16px 14px} header h1{margin:0;font-size:22px} header p{margin:6px 0 0;color:#e0e7ff;font-size:13px}
+main{padding:14px;max-width:960px;margin:0 auto} .card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 10px} label{display:block;font-size:13px;color:#94a3b8;margin:8px 0 4px}
+textarea,input,select,button{width:100%;padding:10px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;font-size:14px}
+textarea{min-height:110px;font-family:ui-monospace,monospace} button{background:#0ea5e9;border:none;font-weight:700;cursor:pointer;margin-top:8px} button.secondary{background:#334155} button.green{background:#16a34a}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px} .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:12px;text-align:center} .stat b{display:block;font-size:22px;color:#38bdf8} .stat span{font-size:12px;color:#94a3b8}
+table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:8px;border-bottom:1px solid #334155;text-align:left} th{color:#94a3b8}
+canvas{width:100%;height:220px;background:#0f172a;border-radius:10px}
+.tabs{display:flex;gap:8px;margin-bottom:10px} .tabs button{margin:0;background:#334155} .tabs button.active{background:#0ea5e9}
+.muted{color:#94a3b8;font-size:13px} .pill{display:inline-block;background:#0ea5e9;color:#fff;border-radius:999px;padding:2px 8px;font-size:12px;margin:2px}
+#msg{font-size:13px;min-height:18px;color:#86efac}
+@media(max-width:600px){.row,.row3{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><h1>📊 Xgo Data Visualiser</h1><p>Turn messy spreadsheets into interactive dashboards — paste or upload a CSV, all in your browser. Nothing is uploaded anywhere.</p></header>
+<main>
+<div class="card">
+<h2>1. Your data</h2>
+<label for="csvInput">Paste CSV — first row is headers, e.g. Product,Month,Sales,Units</label>
+<textarea id="csvInput" placeholder="Product,Month,Sales,Units&#10;Coffee Beans,Jan,1240,62&#10;Tea Bags,Jan,860,43"></textarea>
+<div class="row">
+<button id="loadDemoBtn" class="secondary">Load demo sales data</button>
+<button id="parseBtn">Build dashboard</button>
+</div>
+<label for="fileInput">Or upload a CSV file (local only)</label>
+<input type="file" id="fileInput" accept=".csv,text/csv">
+<div id="msg" role="status"></div>
+</div>
+
+<div class="card" id="dashCard" hidden>
+<h2>2. Dashboard <span id="rowCount" class="pill"></span></h2>
+<div class="row3">
+<div class="stat"><b id="statTotal">$0</b><span>Total sales</span></div>
+<div class="stat"><b id="statAvg">$0</b><span>Average per row</span></div>
+<div class="stat"><b id="statRows">0</b><span>Rows shown</span></div>
+</div>
+<div class="row" style="margin-top:10px">
+<div><label for="groupBy">Group by</label><select id="groupBy"></select></div>
+<div><label for="metricCol">Metric (numbers)</label><select id="metricCol"></select></div>
+</div>
+<label for="searchInput">Search / filter</label>
+<input id="searchInput" type="search" placeholder="Type to filter rows…">
+<div class="tabs" style="margin-top:10px">
+<button data-chart="bar" class="active">Bar chart</button>
+<button data-chart="line">Line chart</button>
+<button data-chart="pie">Pie chart</button>
+</div>
+<canvas id="chart" width="900" height="440" aria-label="Chart"></canvas>
+<h2 style="margin-top:14px">Top &amp; worst</h2>
+<div class="row"><div><h3 style="font-size:14px;color:#86efac">Top 5</h3><ol id="topList"></ol></div>
+<div><h3 style="font-size:14px;color:#fca5a5">Worst 5</h3><ol id="worstList"></ol></div></div>
+<h2 style="margin-top:14px">Table</h2>
+<div style="overflow-x:auto"><table id="dataTable"><thead></thead><tbody></tbody></table></div>
+<button id="exportBtn" class="green">Export report (.txt)</button>
+<button id="exportCsvBtn" class="secondary">Export filtered CSV</button>
+</div>
+<div class="card"><p class="muted">Demo data is fictional. Charts are drawn on canvas with no external library. CSV parsing handles quoted fields and commas inside quotes. Keep sensitive data local — nothing leaves your device.</p></div>
+</main>
+<script>
+(function(){
+"use strict";
+var demo="Product,Month,Sales,Units\nCoffee Beans,Jan,1240,62\nCoffee Beans,Feb,1580,79\nCoffee Beans,Mar,1420,71\nTea Bags,Jan,860,43\nTea Bags,Feb,940,47\nTea Bags,Mar,780,39\nChoc Bars,Jan,2100,210\nChoc Bars,Feb,1980,198\nChoc Bars,Mar,2450,245\nMuesli,Jan,640,32\nMuesli,Feb,720,36\nMuesli,Mar,590,30\nHoney,Jan,1120,28\nHoney,Feb,980,25\nHoney,Mar,1310,33";
+var rows=[], headers=[], chartType="bar";
+function parseCSV(text){
+  var out=[], row=[], cur="", inQ=false;
+  for(var i=0;i<text.length;i++){var c=text[i];
+    if(inQ){ if(c==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else inQ=false; } else cur+=c; }
+    else if(c==='"') inQ=true;
+    else if(c===','){row.push(cur);cur="";}
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n')i++; row.push(cur);cur=""; if(row.some(function(v){return v.trim()!=="";})) out.push(row); row=[]; }
+    else cur+=c;
+  }
+  if(cur!==""||row.length){row.push(cur); out.push(row);}
+  return out.filter(function(r){return r.some(function(v){return String(v).trim()!=="";});});
+}
+function num(v){var n=parseFloat(String(v).replace(/[$,]/g,"")); return isNaN(n)?0:n;}
+function isNumericCol(idx){return rows.every(function(r){return r[idx]===""||!isNaN(parseFloat(String(r[idx]).replace(/[$,]/g,"")));});}
+function fmt(n){return "$"+Math.round(n).toLocaleString("en-AU");}
+function render(){
+  var q=(document.getElementById("searchInput").value||"").toLowerCase();
+  var filtered=rows.filter(function(r){return !q||r.join(" ").toLowerCase().includes(q);});
+  var gi=document.getElementById("groupBy").selectedIndex, mi=document.getElementById("metricCol").selectedIndex;
+  var total=filtered.reduce(function(s,r){return s+num(r[mi]);},0);
+  document.getElementById("statTotal").textContent=fmt(total);
+  document.getElementById("statAvg").textContent=fmt(filtered.length?total/filtered.length:0);
+  document.getElementById("statRows").textContent=filtered.length;
+  document.getElementById("rowCount").textContent=filtered.length+" rows";
+  // group
+  var groups={}; filtered.forEach(function(r){var k=r[gi]||"(blank)"; groups[k]=(groups[k]||0)+num(r[mi]);});
+  var keys=Object.keys(groups).sort(function(a,b){return groups[b]-groups[a];});
+  var top=document.getElementById("topList"), worst=document.getElementById("worstList");
+  top.innerHTML=""; worst.innerHTML="";
+  keys.slice(0,5).forEach(function(k){var li=document.createElement("li"); li.textContent=k+" — "+fmt(groups[k]); top.appendChild(li);});
+  keys.slice(-5).reverse().forEach(function(k){var li=document.createElement("li"); li.textContent=k+" — "+fmt(groups[k]); worst.appendChild(li);});
+  // table
+  var thead=document.querySelector("#dataTable thead"), tbody=document.querySelector("#dataTable tbody");
+  thead.innerHTML="<tr>"+headers.map(function(h){return "<th>"+h+"</th>";}).join("")+"</tr>";
+  tbody.innerHTML=filtered.map(function(r){return "<tr>"+r.map(function(c){return "<td>"+c+"</td>";}).join("")+"</tr>";}).join("");
+  drawChart(keys, groups);
+}
+function drawChart(keys, groups){
+  var c=document.getElementById("chart"); if(!c.getContext) return;
+  var ctx=c.getContext("2d"); if(!ctx) return;
+  var W=c.width,H=c.height; ctx.clearRect(0,0,W,H); ctx.fillStyle="#0f172a"; ctx.fillRect(0,0,W,H);
+  if(!keys.length) return;
+  var max=Math.max.apply(null,keys.map(function(k){return groups[k];}))||1;
+  var colors=["#0ea5e9","#6366f1","#16a34a","#f59e0b","#ef4444","#ec4899","#14b8a6","#a855f7"];
+  ctx.font="22px sans-serif";
+  if(chartType==="pie"){
+    var total=keys.reduce(function(s,k){return s+groups[k];},0)||1, a=-Math.PI/2;
+    keys.forEach(function(k,i){var ang=groups[k]/total*Math.PI*2; ctx.beginPath(); ctx.moveTo(W/2,H/2); ctx.fillStyle=colors[i%colors.length]; ctx.arc(W/2,H/2,150,a,a+ang); ctx.fill(); a+=ang;});
+    keys.forEach(function(k,i){ctx.fillStyle="#e2e8f0"; ctx.fillText(k+" "+Math.round(groups[k]/total*100)+"%", 20, 40+i*28);});
+  } else if(chartType==="line"){
+    ctx.strokeStyle="#0ea5e9"; ctx.lineWidth=4; ctx.beginPath();
+    keys.forEach(function(k,i){var x=60+i*(W-120)/Math.max(keys.length-1,1), y=H-60-(groups[k]/max)*(H-120); if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y);});
+    ctx.stroke();
+    keys.forEach(function(k,i){var x=60+i*(W-120)/Math.max(keys.length-1,1), y=H-60-(groups[k]/max)*(H-120); ctx.fillStyle=colors[i%colors.length]; ctx.beginPath(); ctx.arc(x,y,8,0,7); ctx.fill(); ctx.fillStyle="#e2e8f0"; ctx.fillText(k, x-20, H-20);});
+  } else {
+    var bw=Math.min(80,(W-80)/keys.length-20);
+    keys.forEach(function(k,i){var h=(groups[k]/max)*(H-120), x=60+i*((W-80)/keys.length), y=H-60-h; ctx.fillStyle=colors[i%colors.length]; ctx.fillRect(x,y,bw,h); ctx.fillStyle="#e2e8f0"; ctx.fillText(k, x, H-20); ctx.fillText(fmt(groups[k]), x, y-8);});
+  }
+}
+function build(text){
+  var data=parseCSV(text);
+  if(data.length<2){document.getElementById("msg").textContent="Need at least a header row and one data row."; return false;}
+  headers=data[0]; rows=data.slice(1);
+  var gb=document.getElementById("groupBy"), mc=document.getElementById("metricCol");
+  gb.innerHTML=headers.map(function(h,i){return "<option value='"+i+"'>"+h+"</option>";}).join("");
+  var numeric=headers.map(function(h,i){return i;}).filter(isNumericCol);
+  mc.innerHTML=headers.map(function(h,i){return "<option value='"+i+"'>"+h+"</option>";}).join("");
+  if(numeric.length) mc.selectedIndex=numeric[0];
+  document.getElementById("dashCard").hidden=false;
+  document.getElementById("msg").textContent="Loaded "+rows.length+" rows, "+headers.length+" columns.";
+  render(); return true;
+}
+document.getElementById("parseBtn").addEventListener("click",function(){build(document.getElementById("csvInput").value);});
+document.getElementById("loadDemoBtn").addEventListener("click",function(){document.getElementById("csvInput").value=demo; build(demo);});
+document.getElementById("fileInput").addEventListener("change",function(e){var f=e.target.files&&e.target.files[0]; if(!f)return; var r=new FileReader(); r.onload=function(){document.getElementById("csvInput").value=r.result; build(r.result);}; r.readAsText(f);});
+document.getElementById("searchInput").addEventListener("input",render);
+document.getElementById("groupBy").addEventListener("change",render);
+document.getElementById("metricCol").addEventListener("change",render);
+document.querySelectorAll(".tabs button").forEach(function(b){b.addEventListener("click",function(){document.querySelectorAll(".tabs button").forEach(function(x){x.classList.remove("active");}); b.classList.add("active"); chartType=b.getAttribute("data-chart"); render();});});
+function download(name,text,type){var a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:type||"text/plain"})); a.download=name; a.click();}
+document.getElementById("exportBtn").addEventListener("click",function(){
+  var gi=document.getElementById("groupBy").selectedIndex, mi=document.getElementById("metricCol").selectedIndex;
+  var lines=["Xgo Data Visualiser — Report","Rows: "+rows.length,"Total "+headers[mi]+": "+document.getElementById("statTotal").textContent,"Average: "+document.getElementById("statAvg").textContent,"","Top groups:"];
+  document.querySelectorAll("#topList li").forEach(function(li){lines.push("- "+li.textContent);});
+  lines.push("","Worst groups:"); document.querySelectorAll("#worstList li").forEach(function(li){lines.push("- "+li.textContent);});
+  download("data-visualiser-report.txt",lines.join("\n"));
+});
+document.getElementById("exportCsvBtn").addEventListener("click",function(){
+  var q=(document.getElementById("searchInput").value||"").toLowerCase();
+  var out=[headers.join(",")].concat(rows.filter(function(r){return !q||r.join(" ").toLowerCase().includes(q);}).map(function(r){return r.join(",");}));
+  download("data-visualiser-filtered.csv",out.join("\n"),"text/csv");
+});
+// expose for tests
+window.__xgo={parseCSV:parseCSV,build:build,demo:demo};
+})();
+</script>
+<footer class="xgo-copyright" style="text-align:center;font-size:12px;opacity:.7;padding:12px;">© 2026 Joel Garland / Xgo — All rights reserved. Do not copy, redistribute or use commercially without permission.</footer>
+</body>
+</html>
